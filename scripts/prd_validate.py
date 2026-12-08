@@ -146,10 +146,10 @@ def semantic_errors(doc: dict[str, Any]) -> list[str]:
         blockers = [
             q.get("id", f"index-{i}")
             for i, q in enumerate(questions if isinstance(questions, list) else [])
-            if isinstance(q, dict) and q.get("blocking") is True and q.get("status") == "open"
+            if isinstance(q, dict) and q.get("blocking") is True and q.get("status") != "answered"
         ]
         if blockers:
-            errors.append("$.open_questions: blocking questions remain open: " + ", ".join(blockers))
+            errors.append("$.open_questions: blocking questions must be answered: " + ", ".join(blockers))
 
     adrs = doc.get("adrs", [])
     if isinstance(adrs, list):
@@ -269,6 +269,19 @@ def self_test(schema_path: Path) -> int:
     confirmed_with_blocker["user_confirmation"] = {"consensus_confirmed": True}
     confirmed_with_blocker["open_questions"][0]["blocking"] = True
     case("ready-rejects-open-blocker", confirmed_with_blocker, "FAIL")
+
+    confirmed_with_blocker["open_questions"][0]["status"] = "deferred"
+    case("ready-rejects-deferred-blocker", confirmed_with_blocker, "FAIL")
+
+    confirmed_with_blocker["open_questions"][0]["status"] = "answered"
+    case("ready-allows-answered-blocker", confirmed_with_blocker, "PASS")
+
+    ready_confirmed["open_questions"][0]["status"] = "deferred"
+    case("ready-allows-deferred-non-blocker", ready_confirmed, "PASS")
+
+    confirmed_with_blocker["status"] = "draft"
+    confirmed_with_blocker["open_questions"][0]["status"] = "deferred"
+    case("draft-allows-deferred-blocker", confirmed_with_blocker, "PASS")
 
     duplicate = json.loads(json.dumps(base))
     duplicate["acceptance"].append(dict(duplicate["acceptance"][0]))
