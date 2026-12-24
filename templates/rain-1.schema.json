@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "goal",
+        "gates",
+        "mode"
+      ],
+      "properties": {
+        "version": {
+          "const": "rain-1"
+        },
+        "goal": {
+          "type": "object",
+          "required": [
+            "purpose",
+            "in_scope",
+            "out_of_scope"
+          ],
+          "properties": {
+            "purpose": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "in_scope": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1
+            },
+            "out_of_scope": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "gates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "definition",
+              "acceptance_command",
+              "mount_point"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "definition": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "acceptance_command": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "mount_point": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "mode": {
+          "const": "small"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "goal",
+        "gates",
+        "mode",
+        "nodes",
+        "objects",
+        "transitions",
+        "source",
+        "permissions",
+        "budget",
+        "stop",
+        "rollback"
+      ],
+      "properties": {
+        "version": {
+          "const": "rain-1"
+        },
+        "goal": {
+          "type": "object",
+          "required": [
+            "purpose",
+            "in_scope",
+            "out_of_scope"
+          ],
+          "properties": {
+            "purpose": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "in_scope": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 1
+            },
+            "out_of_scope": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "minItems": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "gates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "definition",
+              "acceptance_command",
+              "mount_point"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "definition": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "acceptance_command": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "mount_point": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "mode": {
+          "const": "pipeline"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "needs",
+              "input",
+              "output",
+              "fallback"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "needs": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "minItems": 0
+              },
+              "input": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "output": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "fallback": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 1
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "minItems": 1
+        },
+        "source": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "permissions": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "budget": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "stop": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "rollback": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}
