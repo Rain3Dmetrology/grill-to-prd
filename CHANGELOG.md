@@ -6,6 +6,7 @@ All notable changes to grill-to-PRD are documented here.
 ## [Unreleased] — PRD Intake / Harness alignment
 
 ### Changed
+- Added a "何时不用" boundary line to the SKILL.md description: pure grilling → `grilling`; docs/proposals/technical specs → `doc-coauthoring`; requirement convergence → this skill.
 - Replaced the copied Human-Machine Collaboration Spec v2.3 block with a pinned authority reference to Harness LOOP Specification v3.1.1; clarified that this Skill is Guidance and does not implement lifecycle, permission, approval, budget, evidence or recovery controls.
 - Split requirements consensus, plan freeze, execution approval and human closure acceptance into distinct concepts.
 - Allowed explicit Draft PRDs with unresolved questions; only `ready_for_plan` requires user consensus and no blocking open questions.
