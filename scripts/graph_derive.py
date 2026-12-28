@@ -55,7 +55,15 @@ def main(argv=None):
     ap.add_argument("--mode", choices=["flat", "graph", "both"], default="both")
     ap.add_argument("--format", choices=["json", "mermaid"], default="json")
     ap.add_argument("--rain-1", action="store_true", help="解析 rain-1 验收项及依赖，限 JSON 输出")
+    ap.add_argument("--prd-1", action="store_true", help="PRD schema 1.0 JSON, structure only")
     args = ap.parse_args(argv)
+    if args.prd_1:
+        if "--prd-1" not in (sys.argv[1:] if argv is None else argv):
+            ap.error("spell --prd-1 in full to select structure-only validation")
+        if args.rain_1 or args.format != "json":
+            ap.error("--prd-1 supports JSON views only")
+        from prd_v1 import run
+        return run(args.prd_json, args.mode)
     if args.rain_1:
         if args.format != "json":
             ap.error("--rain-1 supports JSON output only")

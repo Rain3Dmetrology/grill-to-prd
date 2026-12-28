@@ -6,6 +6,10 @@ on:
       - "SKILL.md"
       - "templates/**"
       - "scripts/prd_validate.py"
+      - "scripts/prd_v1.py"
+      - "scripts/rain_contract.py"
+      - "tests/test_prd_v1.py"
+      - "tests/test_rain_contract.py"
       - "scripts/graph_derive.py"
       - "scripts/truncation_lint.py"
       - ".github/workflows/prd-validation.yml"
@@ -15,6 +19,10 @@ on:
       - "SKILL.md"
       - "templates/**"
       - "scripts/prd_validate.py"
+      - "scripts/prd_v1.py"
+      - "scripts/rain_contract.py"
+      - "tests/test_prd_v1.py"
+      - "tests/test_rain_contract.py"
       - "scripts/graph_derive.py"
       - "scripts/truncation_lint.py"
       - ".github/workflows/prd-validation.yml"
@@ -35,7 +43,7 @@ jobs:
           python-version: "3.11"
 
       - name: Compile validation and graph scripts
-        run: python -m py_compile scripts/prd_validate.py scripts/graph_derive.py
+        run: python -m py_compile scripts/prd_validate.py scripts/graph_derive.py scripts/prd_v1.py
 
       - name: Run validator self-tests
         run: python scripts/prd_validate.py --self-test
@@ -43,10 +51,11 @@ jobs:
       - name: Run optional truncation-linter self-tests
         run: python scripts/truncation_lint.py --self-test
 
-      - name: Validate migrated PRD examples
+      - name: Verify schema views, legacy scores (including the below-threshold draft), and rain-1
         run: |
           python scripts/prd_validate.py templates/market-sample-memory-tools.json
-          python scripts/prd_validate.py templates/sample-visual-backbone.json
+          python -m unittest discover -s tests -p "test_*.py" -v
+          python scripts/prd_validate.py --prd-1 templates/sample-visual-backbone.json
 
       - name: Exercise explicit graph derivation
         run: |

@@ -316,7 +316,16 @@ def main(argv=None):
     ap.add_argument("--quiet", action="store_true", help="只输出结论行")
     ap.add_argument("--self-test", action="store_true", help="临时目录注入自测，不污染工作区")
     ap.add_argument("--rain-1", action="store_true", help="仅验证 rain-1 结构和依赖，不评分、不执行")
+    ap.add_argument("--prd-1", action="store_true", help="PRD schema 1.0 JSON, structure only")
     args = ap.parse_args(argv)
+    if args.prd_1:
+        if "--prd-1" not in (sys.argv[1:] if argv is None else argv):
+            ap.error("spell --prd-1 in full to select structure-only validation")
+        if (len(args.paths) != 1 or args.rain_1 or args.threshold is not None
+                or args.self_test or args.quiet or args.compliance_strict):
+            ap.error("--prd-1 expects one JSON artifact without scoring options")
+        from prd_v1 import run
+        return run(args.paths[0])
     if args.rain_1:
         if not args.paths or args.compliance_strict or args.threshold is not None or args.self_test:
             ap.error("--rain-1 requires files and cannot replace scoring, strict compliance or self-test")
