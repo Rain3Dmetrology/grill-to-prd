@@ -169,3 +169,25 @@ python -B tests/test_rain_contract.py
 - [结构定义](templates/rain-1.schema.json) 使用 Draft 2020-12。Markdown 只认一个独立的波浪线 JSON 块。两端均拒绝重名字段、无效标识、悬空或重复依赖、环和接口类型不匹配。结构之外的依赖规则由本地解析器检查。更新结构文件须复核解析器和摘要。
 - 输出提供同一份规范化内容摘要与拓扑顺序。图工具仅输出 JSON，flat 为验收项，graph 为从前置节点到依赖方的边。退出码 0 为结构通过，1 为输入未通过，2 为选项错误。验收命令只作为文本保留，不检查其业务可行性或自动执行。
 - 无此选项时继续使用旧版评分与合规流程。不能组合 --rain-1 与 --threshold、--compliance-strict 或 --self-test。需要正式评分或合规审核时使用完整旧格式，结构通过不构成上线许可。
+
+## PRD 1.0 只读检查 / Read-only PRD 1.0 views
+
+```sh
+python scripts/prd_validate.py --prd-1 templates/sample-visual-backbone.json
+python scripts/graph_derive.py --prd-1 templates/market-sample-memory-tools.json --mode both
+python -m unittest discover -s tests -v
+```
+
+显式写全 `--prd-1`，每次传入一个 UTF-8 JSON 文件。两条命令共用仓库锁定的
+`templates/prd-schema.json`，校验标识唯一性、追踪引用、关系端点与
+`depends_on` 环。声明 `ready_for_plan` 时阻断问题须已回答。
+`flat` 保留原验收项，`graph` 仅返回显式关系。扩展对象不参与标识解析。
+如修改 schema，请同步复核适配器支持的关键字、测试与摘要。
+
+`status` 来自原稿，不授予批准或执行权限。退出 0 仅表示结构通过，
+1 表示输入或结构错误，2 表示参数错误。旧版质量评分、严格检查及
+`--rain-1` 保持独立。视觉草案的结构通过，旧评分仍为 65/80，质量检查失败。
+
+Use the full flag for one JSON document. Both readers return the same contract digest
+and acceptance IDs. The graph reader adds authored views only. Structure checks do
+not score, approve or execute a PRD. Run the default validator separately for scoring.
