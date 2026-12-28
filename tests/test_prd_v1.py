@@ -33,6 +33,8 @@ class PrdV1Tests(unittest.TestCase):
                 self.assertEqual(item["acceptance_ids"], [x["id"] for x in spec["acceptance"]])
                 self.assertEqual(item["open_questions"], spec["open_questions"])
                 results.append(item)
+            self.assertEqual(set(results[1].pop("entity_paths")), set(results[1]["entities"]))
+            self.assertTrue(results[1].pop("entities"))
             self.assertEqual(results[1].pop("flat"), spec["acceptance"])
             self.assertEqual(results[1].pop("graph"), spec.get("relations", []))
             self.assertEqual(*results)
@@ -58,7 +60,8 @@ class PrdV1Tests(unittest.TestCase):
 
     def test_explicit_dependency_cycle_and_ready(self):
         doc = json.loads((ROOT / "templates" / SAMPLES[0]).read_text("utf8"))
-        doc.update(status="ready_for_plan", open_questions=[], extensions={"id": "ACC-1"})
+        doc.update(status="ready_for_plan", open_questions=[], user_confirmation={"consensus_confirmed": True},
+                   extensions={"id": "ACC-1"})
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "case.json"
             a, b = (row["id"] for row in doc["acceptance"][:2])
@@ -75,6 +78,70 @@ class PrdV1Tests(unittest.TestCase):
                 self.assertEqual(p.returncode, 1)
                 self.assertIn("cycle", json.loads(p.stdout)["error"])
 
+    def test_harness_semantics(self):
+        doc = json.loads((ROOT / "templates" / SAMPLES[0]).read_text("utf8"))
+        doc.update(status="ready_for_plan", open_questions=[])
+        doc.pop("user_confirmation", None)
+        confirmed = {"consensus_confirmed": True}
+        adr = dict(id="ADR-test", title="Choice", context="Context", decision="A",
+                   alternatives=["B", "C"], status="accepted")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "case.json"
+            invalid = [doc, dict(doc, user_confirmation={"consensus_confirmed": False})]
+            doc = dict(doc, user_confirmation=confirmed, adrs=[adr])
+            invalid.append(dict(doc, acceptance=[dict(doc["acceptance"][0],
+                                                       kind="human_acceptance", gate="verification")]))
+            for options in ([], ["B"], ["B", " B "], ["B", " "]):
+                invalid.append(dict(doc, adrs=[dict(adr, alternatives=options)]))
+            for tool in TOOLS:
+                path.write_text(json.dumps(doc), encoding="utf8")
+                p = cli(tool, path, "--prd-1")
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIs(json.loads(p.stdout)["executed"], False)
+                for i, value in enumerate(invalid):
+                    with self.subTest(tool=tool, case=i):
+                        path.write_text(json.dumps(value), encoding="utf8")
+                        p = cli(tool, path, "--prd-1")
+                        self.assertEqual(p.returncode, 1)
+                        self.assertEqual(json.loads(p.stdout)["structure"], "FAIL")
+
+    def test_entity_origin_and_local_states(self):
+        doc = json.loads((ROOT / "templates" / SAMPLES[0]).read_text("utf8"))
+        obj = dict(id="OBJ-A", name="Order", attributes=[], states=["new", "done"],
+                   transitions=[{"from": "new", "to": "done"}])
+        doc["data_objects"] = [obj, dict(obj, id="OBJ-B", states=["other"], transitions=[])]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "case.json"
+            for key in ("from", "to"):
+                with self.subTest(key=key):
+                    invalid = dict(obj, transitions=[dict(obj["transitions"][0], **{key: "other"})])
+                    path.write_text(json.dumps(dict(doc, data_objects=[invalid, doc["data_objects"][1]])),
+                                    encoding="utf8")
+                    for tool in TOOLS:
+                        p = cli(tool, path, "--prd-1")
+                        self.assertEqual(p.returncode, 1)
+                        self.assertIn("data_objects[0].transitions[0]", json.loads(p.stdout)["error"])
+            for group in ("functional", "non_functional"):
+                reqs = {key: list(rows) for key, rows in doc["requirements"].items()}
+                reqs[group].insert(0, {"id": "X", "statement": "Demo"})
+                path.write_text(json.dumps(dict(doc, requirements=reqs)), encoding="utf8")
+                p = cli(TOOLS[1], path, "--prd-1")
+                self.assertEqual(p.returncode, 0, p.stdout)
+                self.assertEqual(json.loads(p.stdout)["entity_paths"]["X"], f"$.requirements.{group}[0]")
+
+    def test_core_entities(self):
+        path = ROOT / "templates" / SAMPLES[0]
+        spec = json.loads(path.read_text("utf8"))
+        view = json.loads(cli(TOOLS[1], path, "--prd-1", "--mode", "flat").stdout)
+        self.assertNotIn("graph", view)
+        self.assertEqual(view["flat"], spec["acceptance"])
+        for group in ("facts", "assumptions", "decisions", "open_questions", "acceptance"):
+            for row in spec.get(group, []):
+                self.assertEqual(view["entities"][row["id"]], row)
+        for rows in spec["requirements"].values():
+            for row in rows:
+                self.assertEqual(view["entities"][row["id"]], row)
+
     def test_structure_and_references(self):
         doc = json.loads((ROOT / "templates" / SAMPLES[0]).read_text("utf8"))
         ac = doc["acceptance"][0]
@@ -88,7 +155,7 @@ class PrdV1Tests(unittest.TestCase):
                            dict(acceptance=[dict(ac, expected_result=" ")]),
                            dict(relations=[dict(edge, to="missing")]),
                            dict(traceability_matrix=[dict(requirement_id="?", acceptance_ids=[])]),
-                           dict(status="ready_for_plan", open_questions=[
+                           dict(status="ready_for_plan", user_confirmation={"consensus_confirmed": True}, open_questions=[
                                dict(doc["open_questions"][0], blocking=True, status="deferred")])]:
                 path.write_text(json.dumps(dict(doc, **change)), encoding="utf8")
                 for tool in TOOLS:

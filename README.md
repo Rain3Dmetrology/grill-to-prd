@@ -180,8 +180,10 @@ python -m unittest discover -s tests -v
 
 显式写全 `--prd-1`，每次传入一个 UTF-8 JSON 文件。两条命令共用仓库锁定的
 `templates/prd-schema.json`，校验标识唯一性、追踪引用、关系端点与
-`depends_on` 环。声明 `ready_for_plan` 时阻断问题须已回答。
-`flat` 保留原验收项，`graph` 仅返回显式关系。扩展对象不参与标识解析。
+`depends_on` 环。声明 `ready_for_plan` 时阻断问题须已回答，且 `user_confirmation.consensus_confirmed` 必须为 true。
+人工验收属于 closure，已接受的 ADR 至少列出两个不同的非空备选。
+`flat` 保留原验收项，平面视图另提供按 ID 查找原始条目的 `entities`，`graph` 仅返回显式关系。`entity_paths` 记录实体在原稿中的路径，便于区分功能与非功能需求。
+状态迁移只能引用同一数据对象内声明的状态，状态名不得为空或重复。扩展对象不参与标识解析。
 如修改 schema，请同步复核适配器支持的关键字、测试与摘要。
 
 `status` 来自原稿，不授予批准或执行权限。退出 0 仅表示结构通过，
