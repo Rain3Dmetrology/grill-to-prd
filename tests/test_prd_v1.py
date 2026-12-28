@@ -18,6 +18,142 @@ def cli(tool, path, *options):
 
 
 class PrdV1Tests(unittest.TestCase):
+    def test_review_contract(self):
+        source = ROOT / "templates" / SAMPLES[1]
+        spec = json.loads(source.read_text("utf8"))
+        spec["goal"]["out_of_scope"].append("production deployment")
+        refs = [x["id"] for x in spec["acceptance"]]
+        spec["user_stories"] = [dict(id="US-1", as_a="operator", i_want="compare runs",
+                                    so_that="latency P95 < 200ms", acceptance_criteria=refs)]
+        gates = [dict(id=f"G{i}", mount_point=ref, acceptance_command=f"check {ref}")
+                 for i, ref in enumerate(refs, 1)]
+        spec["extensions"]["review"] = dict(gates=gates, trusted_domains=["example.org"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "spec.json"
+
+            def review(doc, expected):
+                path.write_text(json.dumps(doc), encoding="utf8")
+                p = cli("prd_validate", path, "--review-1", "--compliance-strict")
+                self.assertEqual(p.returncode, expected, p.stderr)
+                self.assertEqual(json.loads(path.read_bytes()), doc)
+                self.assertNotIn("\\u", p.stdout)
+                row = json.loads(p.stdout)
+                self.assertIs(row["executed"], False)
+                self.assertEqual(row["verdict"], "FAIL" if expected else "PASS")
+                return row
+
+            result = review(spec, 0)
+            graph = json.loads(cli("graph_derive", path, "--prd-1").stdout)
+            self.assertEqual(result["contract_sha256"], graph["contract_sha256"])
+            self.assertEqual(result["score"], 100)
+            self.assertEqual(result["status"], "draft")
+            self.assertEqual(result["findings"], [])
+            self.assertEqual(result["threshold"], 80)
+            denied = dict(spec, title="调用 unlisted.example.net")
+            hard = review(denied, 1)
+            self.assertTrue(any(f[2] == "HARD-FAIL" for f in hard["findings"]))
+            review(dict(spec, user_stories=[]), 1)
+            for title in (
+                    "使用 https://other.org", "使用 HTTP://other.org/path", "使用 other.biz",
+                    "Use evil.example", "Integrate with evil.example",
+                    "使用 [evil.example](https://evil.example)", '使用 "evil.example"',
+                    "调用 `evil.example`", "使用 evil.xn--p1ai", "使用 203.0.113.5",
+                    "调用 2001:db8::1 获取结果", "部署到 https://asp.net/download",
+                    "使用“evil.com”服务", "调用（evil.com）服务",
+                    "访问 http://192.168.1.20/status", "访问 http://intranet/status",
+                    "访问 http://buildserver:8080/health",
+                    "部署到 https://example.sh/path", "部署到 https://example.zip/path",
+                    "host: example.sh", "host: intranet", "curl intranet",
+                    "访问 https://evil.example:443。",
+                    "访问（https://evil.example:443）"):
+                with self.subTest(title=title):
+                    review(dict(spec, title=title), 1)
+            for title in ("打开 model.ai 查看输出", "使用 ASP.NET Core 构建服务",
+                          "目标版本 1.2.3.4", "http://127.0.0.1:3425/health",
+                          "http://[::1]:3425/health", "使用 Node.js 构建服务",
+                          "使用 config.json 配置文件", "调用 client.fetch() 获取数据",
+                          "使用 model.fit() 训练模型", "使用 12:30:45 执行定时任务",
+                          "使用 model.ai 文件", "使用 project.pro 文件",
+                          "使用 Foo.app 运行", "url: none", "server: disabled",
+                          "host: true", "domain: computer-vision"):
+                with self.subTest(accepted=title):
+                    review(dict(spec, title=title), 0)
+            for allowed, title in ((["203.0.113.5"], "使用 203.0.113.5"),
+                                   (["192.168.1.0/24"], "访问 http://192.168.1.20/status"),
+                                   (["example.org"], "访问 https://example.org。"),
+                                   (["example.org"], "访问（https://example.org）"),
+                                   (["intranet"], "host: intranet"),
+                                   (["intranet"], "访问 http://intranet/status")):
+                with self.subTest(allowed=allowed):
+                    review(dict(spec, title=title, extensions=dict(review=dict(
+                        gates=gates, trusted_domains=allowed))), 0)
+            for network in ({"host": "evil.example"}, {"endpoint": "203.0.113.5"},
+                            {"host": "intranet"}, {"domain": "evil.example"},
+                            {"host": "[2001:db8::1]:8080"},
+                            {"host": ["[2001:db8::1]:8080"]},
+                            {"host": "[::ffff:203.0.113.5]:8080"},
+                            {"url": "[2001:db8::1]:8080 evil.example"},
+                            {"host": "example.org evil.example"},
+                            {"host": "example.org,evil.example"},
+                            {"host": "example.org;evil.example"},
+                            {"host": "example.org | evil.example"}):
+                with self.subTest(network=network):
+                    review(dict(spec, extensions=dict(
+                        review=dict(gates=gates, trusted_domains=["example.org"]),
+                        network=network)), 1)
+            review(dict(spec, title="domain: evil.example"), 1)
+            for accepted in (
+                    {"server": {"name": "primary", "port": 8080}},
+                    {"address": {"city": "Shanghai"}},
+                    {"address": "Main Street"},
+                    {"domain": "computer-vision"},
+                    {"host": "intranet"},
+                    {"host": "[::1]:8080"}):
+                with self.subTest(accepted=accepted):
+                    review(dict(spec, extensions=dict(
+                        review=dict(gates=gates, trusted_domains=["intranet"]),
+                        **accepted)), 0)
+            for host in ("[2001:db8::1]:8080", ["[2001:db8::1]:8080"],
+                         "[::ffff:203.0.113.5]:8080"):
+                with self.subTest(allowed_ipv6=host):
+                    review(dict(spec, extensions=dict(
+                        review=dict(gates=gates, trusted_domains=[
+                            "2001:db8::1", "::ffff:203.0.113.5"]),
+                        host=host)), 0)
+            for goal in (dict(in_scope=[" "]), dict(out_of_scope=["a", " a ", "b"])):
+                with self.subTest(goal=goal):
+                    review(dict(spec, goal=dict(spec["goal"], **goal)), 1)
+            review(dict(spec, goal=dict(spec["goal"], in_scope=["same"],
+                                           out_of_scope=[" same ", "b", "c"])), 1)
+            single = [dict(gates[0], acceptance_command="使用 other.org"), *gates[1:]]
+            with self.subTest(case="single penalty"):
+                review(dict(spec, extensions=dict(review=dict(
+                    gates=single, trusted_domains=["example.org"]))), 1)
+                row = json.loads(cli("prd_validate", path, "--review-1").stdout)
+                self.assertEqual(row["score"], 88)
+                self.assertEqual(row["verdict"], "PASS")
+            review(dict(spec, extensions=dict(review=dict(
+                gates=gates, trusted_domains=["child.example.org"])),
+                title="接入 example.org"), 1)
+            for change in (dict(id="G2"), dict(mount_point="missing"),
+                           dict(acceptance_command=" "), dict(mount_point=refs[1])):
+                bad = [dict(gates[0], **change), *gates[1:]]
+                review(dict(spec, extensions=dict(review=dict(gates=bad))), 1)
+            for bad in (None, {}, dict(gates=gates[:2]), dict(gates=gates, trusted_domains=[{}]),
+                        dict(gates=gates, trusted_domains=["*"]),
+                        dict(gates=gates, trusted_domains=["192.168.1.20/24"]),
+                        dict(gates=gates, extra=True)):
+                review(dict(spec, extensions=dict(review=bad)), 1)
+            review(dict(spec, gates=gates), 1)
+            for options in (["--threshold", "0"], ["--prd-1"], ["--rain-1"], ["--self-test"]):
+                self.assertEqual(cli("prd_validate", source, "--review-1", *options).returncode, 2)
+            original = json.loads(cli("prd_validate", source, "--json").stdout)
+            self.assertEqual(original["results"][0]["score"], 65)
+            path.write_text("{", encoding="utf8")
+            broken = cli("prd_validate", path, "--review-1")
+            self.assertEqual(broken.returncode, 1)
+            self.assertIn("line 1 column", json.loads(broken.stdout)["error"])
+
     def test_views(self):
         for sample in SAMPLES:
             path = ROOT / "templates" / sample

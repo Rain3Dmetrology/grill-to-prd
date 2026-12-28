@@ -193,3 +193,56 @@ python -m unittest discover -s tests -v
 Use the full flag for one JSON document. Both readers return the same contract digest
 and acceptance IDs. The graph reader adds authored views only. Structure checks do
 not score, approve or execute a PRD. Run the default validator separately for scoring.
+
+### Opt-in schema 1.0 review
+
+Run `python scripts/prd_validate.py spec.json --review-1 --compliance-strict`.
+Use this profile for a three-stage review. For small tasks use the existing
+`--rain-1` contract. The default scoring and structure-only `--prd-1` commands
+remain unchanged. Add the following object under `extensions.review` and
+replace the example references and commands with project-specific ones.
+
+```json
+{
+  "gates": [
+    {"id":"G1","mount_point":"ACC-1","acceptance_command":"python check.py unit"},
+    {"id":"G2","mount_point":"ACC-2","acceptance_command":"python check.py integration"},
+    {"id":"G3","mount_point":"ACC-3","acceptance_command":"python check.py device"}
+  ],
+  "trusted_domains": ["example.org"]
+}
+```
+
+The three ordered gates must reference distinct acceptance IDs. The optional
+domain list declares review scope only. Listing a parent domain includes its
+subdomains; listing a subdomain does not include its parent. A single-label
+internal host is allowed only by an exact entry and is never treated as a
+suffix. Built-in default domains remain allowed. The validator checks the
+original contract before scoring an in-memory view. Compliance scanning is a
+conservative static heuristic over JSON string values and explicit structured
+network fields such as `host`, `hostname`, `endpoint`, `server`, `url`,
+`api_url` and `base_url`. Structured network fields apply only to their direct
+string or string-list values and do not recursively mark nested objects as
+network destinations. Separators inside a direct value are scanned as multiple
+targets. Bracketed IPv6 literals in those fields retain their brackets while
+an optional port is removed, so `[2001:db8::1]:8080` is checked as a host.
+Status words such as `none`, `disabled`, `unknown` and `true` are not hosts.
+The top-level PRD `domain` field remains the business domain. A root or nested
+`domain` value is treated as a network target only when its value looks like a
+domain, IP address or URL, so ordinary labels such as `computer-vision` are not
+reported. Loopback and unspecified addresses remain local.
+
+General wording such as "use" or "调用" recognizes common service TLDs, valid
+IP literals and punycode hosts. It suppresses common file or format context and
+an uppercase `.app` bundle name immediately followed by a launch phrase, so
+ordinary technical names, version numbers and local files are not services.
+Because this is a heuristic, an ambiguous real TLD under a weak verb can still
+be reported; use an explicit network field, a URL, or a trusted-domain entry
+when the reference is intentional. `trusted_domains` accepts domain names,
+exact IP literals and canonical CIDR ranges, so a private device network can be
+allowed explicitly. The heuristic is not exhaustive network authorization or
+proof that an unlisted destination cannot be reached. A score below 80 or any
+FAIL or HARD-FAIL finding returns 1. Exit 0 does not execute commands, authorize
+services, change draft status, or verify the underlying evidence. The JSON
+result carries the original contract digest after structural validation.
+Invalid flag combinations return 2.

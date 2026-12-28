@@ -20,9 +20,11 @@
   python prd_validate.py --self-test
 """
 import argparse
+import ipaddress
 import json
 import re
 import sys
+import unicodedata
 import tempfile
 from pathlib import Path
 
@@ -62,6 +64,80 @@ THIRD_PARTY_CALL = re.compile(
     re.I,
 )
 
+URL_HOST = re.compile(
+    r"""(?i)(?:https?:)?//(?:[^\s/@?#]+@)?(\[[0-9a-f:.]+\]|[^/\s?#<>"']+)"""
+)
+IPV4_TOKEN = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+IPV6_TOKEN = re.compile(r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![0-9a-f:])")
+HOST_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+MULTI_LABEL_HOST = rf"(?:{HOST_LABEL}\.)+{HOST_LABEL}"
+SINGLE_OR_MULTI_HOST = rf"(?:{HOST_LABEL}\.)*{HOST_LABEL}"
+IPV4_HOST = r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}"
+IPV6_HOST = r"(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}"
+BRACKET_IPV6_HOST = r"\[[0-9a-f:.]+\]"
+SEPARATOR = r"""[\s"'`(\[“”‘’「」『』（）【】]*"""
+STRONG_NETWORK_TARGET = re.compile(
+    rf"""(?ix)
+    (?:
+      (?:endpoint|hostname|host|server|url|端点|主机|主机地址|网络地址|服务地址)
+      \s*(?:[:：=]|is|为|是)\s*|
+      (?:curl|wget|ssh|ping)\s+(?:-[^\s]+\s+)*
+    )
+    {SEPARATOR}
+    (?P<host>{BRACKET_IPV6_HOST}|{IPV4_HOST}|{IPV6_HOST}|{SINGLE_OR_MULTI_HOST})
+    (?![A-Za-z0-9-])
+    """
+)
+DOMAIN_TARGET = re.compile(
+    rf"""(?ix)
+    (?:domain|域名)\s*(?:[:：=]|is|为|是)\s*{SEPARATOR}
+    (?P<host>{BRACKET_IPV6_HOST}|{IPV4_HOST}|{IPV6_HOST}|{MULTI_LABEL_HOST})
+    (?![A-Za-z0-9-])
+    """
+)
+WEAK_VERB_TARGET = re.compile(
+    rf"""(?ix)
+    (?:调用|接入|使用|依赖|集成|部署到|采用|访问|请求|发送到|连接到|下载自|上传到|
+       call|use|using|integrate\s+with|depend\s+on|deploy\s+to|adopt|invoke|
+       access|request|send\s+to|connect\s+to|fetch\s+from|upload\s+to)
+    \s*[:：=]?\s*{SEPARATOR}
+    (?P<host>{BRACKET_IPV6_HOST}|{IPV4_HOST}|{IPV6_HOST}|{MULTI_LABEL_HOST})
+    (?![A-Za-z0-9-])
+    """
+)
+NETWORK_KEYS = {
+    "api", "api_url", "base_url", "endpoint", "endpoint_url",
+    "host", "host_address", "hostname", "ip_address", "server", "server_url",
+    "service_address", "service_endpoint", "service_url", "target_host",
+    "target_url", "uri", "url", "主机地址", "网络地址", "端点", "服务地址", "主机",
+}
+NON_HOST_STATUS = {
+    "auto", "default", "disabled", "enabled", "false", "local", "manual", "n/a",
+    "na", "no", "none", "null", "pending", "ready", "remote", "tbd", "todo",
+    "true", "unknown", "yes",
+}
+TECHNICAL_HOST_EXCLUSIONS = {"asp.net", "vb.net", "ado.net"}
+FILE_SUFFIXES = {
+    "bat", "cmd", "css", "csv", "dll", "docx", "exe", "gif", "html", "jpeg",
+    "jpg", "js", "json", "jsx", "log", "md", "mjs", "pdf", "png", "ps1", "py",
+    "sh", "svg", "toml", "ts", "tsx", "txt", "xlsx", "yaml", "yml", "zip",
+}
+FILE_CONTEXT = re.compile(
+    r"""^\s*(?:文件|目录|格式|工程|脚本|配置|项目|应用包|
+              file|format|folder|directory|project|config|script|bundle)""",
+    re.I | re.X,
+)
+APP_BUNDLE_CONTEXT = re.compile(
+    r"^\s*(?:运行|打开|启动|安装|to\s+run|to\s+open|to\s+launch)", re.I
+)
+REVIEW_TLDS = {
+    "ai", "app", "biz", "blog", "br", "ca", "ch", "cloud", "cn", "co", "com",
+    "de", "dev", "edu", "es", "example", "fr", "gov", "hk", "in", "info", "int",
+    "io", "it", "jp", "kr", "me", "media", "mil", "museum", "net", "news", "nl",
+    "online", "org", "pl", "pro", "ru", "se", "sg", "shop", "site", "store", "tech",
+    "test", "top", "tr", "tv", "tw", "uk", "xyz",
+}
+
 PLACEHOLDER = re.compile(r"(?:TODO|TBD|FIXME|XXX|待定|待补|待填|TBC|\.\.\.)", re.I)
 
 
@@ -83,7 +159,203 @@ def _has_quantifiable(text):
     return any(rx.search(text) for rx in QUANT_PATTERNS)
 
 
-def check_json(data, strict=False):
+def _strip_target_punctuation(value):
+    while value and (value[-1].isspace() or unicodedata.category(value[-1]).startswith("P")):
+        value = value[:-1]
+    return value
+
+
+def _normalize_host(raw):
+    """Return (normalized host, original host) without ports or paths."""
+    value = raw.strip()
+    if value.startswith("["):
+        end = value.find("]")
+        if end != -1:
+            inside = value[1:end].strip()
+            return inside.lower(), inside
+    value = value.lstrip("\"'`<([{“”‘’「」『』（）【】")
+    value = _strip_target_punctuation(value)
+    if "://" in value:
+        value = value.split("://", 1)[1]
+    value = re.split(r"[/?#]", value, 1)[0]
+    if "@" in value:
+        value = value.rsplit("@", 1)[1]
+    if value.startswith("["):
+        end = value.find("]")
+        if end != -1:
+            inside = value[1:end].strip()
+            return inside.lower(), inside
+    if value.count(":") == 1:
+        host, _ = value.rsplit(":", 1)
+        if host:
+            value = host
+    value = _strip_target_punctuation(value)
+    return value.lower(), value
+
+
+def _looks_like_file_context(original, tail):
+    if FILE_CONTEXT.match(tail):
+        return True
+    first = original.split(".", 1)[0]
+    return (
+        original.lower().endswith(".app")
+        and any(char.isupper() for char in first)
+        and APP_BUNDLE_CONTEXT.match(tail) is not None
+    )
+
+
+def _review_hosts(data):
+    """Extract conservative host candidates from strings and explicit fields."""
+    found = set()
+
+    def add(raw, *, ambiguous, tail=""):
+        host, original = _normalize_host(raw)
+        if not host or host == "localhost":
+            return
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            if ":" in host or re.fullmatch(r"[0-9.]+", host):
+                return
+        else:
+            if address.is_loopback or address.is_unspecified:
+                return
+            found.add(address.compressed)
+            return
+        labels = host.split(".")
+        if (
+            len(host) > 253
+            or any(re.fullmatch(HOST_LABEL, label) is None for label in labels)
+        ):
+            return
+        tld = labels[-1]
+        if not any(char.isalpha() for char in tld):
+            return
+        if len(labels) == 1 and host in NON_HOST_STATUS:
+            return
+        if ambiguous:
+            if len(labels) < 2 or host in TECHNICAL_HOST_EXCLUSIONS:
+                return
+            if tld in FILE_SUFFIXES:
+                return
+            if tld not in REVIEW_TLDS and not tld.startswith("xn--"):
+                return
+            if _looks_like_file_context(original, tail):
+                return
+        found.add(host)
+
+    def scan_text(text):
+        for match in URL_HOST.finditer(text):
+            add(match.group(1), ambiguous=False, tail=text[match.end():])
+        for pattern, ambiguous in ((STRONG_NETWORK_TARGET, False),
+                                   (DOMAIN_TARGET, False),
+                                   (WEAK_VERB_TARGET, True)):
+            for match in pattern.finditer(text):
+                tail = text[match.end():]
+                if ambiguous and tail.lstrip().startswith("("):
+                    continue
+                add(match.group("host"), ambiguous=ambiguous, tail=tail)
+
+    def scan_explicit(text):
+        for match in URL_HOST.finditer(text):
+            add(match.group(1), ambiguous=False)
+        for piece in re.split(r"[\s,;|]+", text.strip()):
+            # Keep square brackets so bracketed IPv6 literals with a port reach
+            # _normalize_host intact.
+            piece = piece.strip("\"'`<>(){}“”‘’「」『』（）【】")
+            if piece:
+                add(piece, ambiguous=False)
+
+    def is_network_key(key):
+        if not isinstance(key, str):
+            return False
+        normalized = re.sub(r"[\s-]+", "_", key.strip().casefold())
+        return normalized in NETWORK_KEYS
+
+    def is_domain_key(key):
+        if not isinstance(key, str):
+            return False
+        return key.strip().casefold() in {"domain", "域名"}
+
+    def looks_like_domain_literal(value):
+        if not isinstance(value, str):
+            return False
+        stripped = value.strip()
+        return (
+            "://" in stripped
+            or "." in stripped
+            or stripped.startswith("[")
+            or _is_ip(stripped)
+        )
+
+    def walk(value, network=False, depth=0, domain_only=False):
+        if isinstance(value, str):
+            scan_text(value)
+            if (network and not domain_only) or (
+                    domain_only and looks_like_domain_literal(value)):
+                scan_explicit(value)
+        elif isinstance(value, list):
+            for item in value:
+                if isinstance(item, (str, list)):
+                    walk(item, network, depth, domain_only)
+                else:
+                    walk(item, False, depth, False)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                root_domain = depth == 0 and is_domain_key(key)
+                if isinstance(item, dict) or root_domain:
+                    # Nested objects do not inherit a parent's network meaning.
+                    walk(item, False, depth + 1, False)
+                elif is_domain_key(key):
+                    walk(item, True, depth + 1, True)
+                else:
+                    walk(item, network or is_network_key(key), depth + 1, False)
+
+    walk(data)
+    return sorted(found)
+
+
+def _review_allowed(host, allowed):
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        for entry in allowed:
+            if _is_network(entry) or _is_ip(entry):
+                continue
+            if host == entry or ("." in entry and host.endswith("." + entry)):
+                return True
+        return False
+    for entry in allowed:
+        try:
+            if "/" in entry:
+                if address in ipaddress.ip_network(entry, strict=True):
+                    return True
+            elif address == ipaddress.ip_address(entry):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _is_ip(value):
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_network(value):
+    if "/" not in value:
+        return False
+    try:
+        ipaddress.ip_network(value, strict=True)
+    except ValueError:
+        return False
+    return True
+
+
+def check_json(data, strict=False, *, review=False):
     """对 prd-*.json 结构层逐字段断言。扣分制，四维各 25 分，返回 (score, findings)。
 
     strict=True 时，第三方服务引用判 HARD-FAIL 硬门禁；默认（strict=False）判 WARN 扣分。
@@ -179,15 +451,21 @@ def check_json(data, strict=False):
                          "补写：声明本 PRD 事实取证允许的受信任域名，白名单外结论最高 INFERRED。"))
     full_text = json.dumps(data, ensure_ascii=False)
     allowed = TRUSTED_DOMAINS_DEFAULT | set(tds)
-    for m in THIRD_PARTY_CALL.finditer(full_text):
-        domain = m.group(1).lower()
-        if domain not in allowed and not any(
-                domain.endswith("." + d) or d.endswith("." + domain) for d in allowed):
-            c_score -= 12
-            sev = "HARD-FAIL" if strict else "WARN"
-            findings.append(("tech_compliance", "third-party", sev,
-                             f"引用了未许可第三方服务：{domain}",
-                             "修复：① 若确需该服务，加入 trusted_domains 白名单并注明许可；② 否则替换为系统指定平台组件。"))
+    if review:
+        third_party = [h for h in _review_hosts(data) if not _review_allowed(h, allowed)]
+    else:
+        third_party = []
+        for m in THIRD_PARTY_CALL.finditer(full_text):
+            domain = m.group(1).lower()
+            if domain not in allowed and not any(
+                    domain.endswith("." + d) or d.endswith("." + domain) for d in allowed):
+                third_party.append(domain)
+    for domain in third_party:
+        c_score -= 12
+        sev = "HARD-FAIL" if strict else "WARN"
+        findings.append(("tech_compliance", "third-party", sev,
+                         f"引用了未许可第三方服务：{domain}",
+                         "修复：① 若确需该服务，加入 trusted_domains 白名单并注明许可；② 否则替换为系统指定平台组件。"))
 
     score = max(0, m_score) + max(0, b_score) + max(0, t_score) + max(0, c_score)
     return score, findings
@@ -234,6 +512,71 @@ def check_md(text, strict=False):
                          "含 TODO/TBD/待定 等占位符", "清除占位符或在 open_questions 显式列出。"))
     score = max(0, m_score) + max(0, b_score) + max(0, t_score) + max(0, c_score)
     return score, findings
+
+
+def review_v1(path, strict):
+    """Score a validated, in-memory view. Never interpret gate commands."""
+    from prd_v1 import invalid_number, project, unique
+
+    result = dict(verdict="FAIL", threshold=80, executed=False)
+    try:
+        doc = json.loads(Path(path).read_text("utf-8-sig"), object_pairs_hook=unique,
+                         parse_constant=invalid_number)
+        contract = project(doc)
+        result.update(status=contract["status"], contract_sha256=contract["contract_sha256"])
+        review = doc.get("extensions", {}).get("review")
+        if not isinstance(review, dict) or set(review) - {"gates", "trusted_domains"}:
+            raise ValueError("$.extensions.review: expected gates and optional trusted_domains")
+        gates = review.get("gates")
+        if not isinstance(gates, list) or len(gates) != 3:
+            raise ValueError("$.extensions.review.gates: expected G1, G2, G3")
+        mounts = set()
+        for i, gate in enumerate(gates):
+            if (not isinstance(gate, dict)
+                    or set(gate) != {"id", "mount_point", "acceptance_command"}
+                    or not all(isinstance(v, str) and v.strip() for v in gate.values())
+                    or gate["id"] != f"G{i+1}"
+                    or gate["mount_point"] not in contract["acceptance_ids"]
+                    or gate["mount_point"] in mounts):
+                raise ValueError(f"$.extensions.review.gates[{i}]: invalid gate or acceptance binding")
+            mounts.add(gate["mount_point"])
+        domains = review.get("trusted_domains", [])
+        label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+
+        def valid_allow_entry(value):
+            return (
+                isinstance(value, str)
+                and len(value) <= 253
+                and (
+                    _is_ip(value)
+                    or _is_network(value)
+                    or (
+                        re.fullmatch(label + r"(?:\." + label + ")*", value) is not None
+                        and re.search("[A-Za-z]", value.rsplit(".", 1)[-1]) is not None
+                    )
+                )
+            )
+
+        if not isinstance(domains, list) or not all(valid_allow_entry(d) for d in domains):
+            raise ValueError("$.extensions.review.trusted_domains: expected domain, IP or CIDR")
+        scopes = {}
+        for field in ("in_scope", "out_of_scope"):
+            values = doc["goal"].get(field, [])
+            normalized = {v.strip().casefold() for v in values}
+            if "" in normalized or len(normalized) != len(values):
+                raise ValueError(f"$.goal.{field}: duplicate or empty scope")
+            scopes[field] = normalized
+        if scopes["in_scope"] & scopes["out_of_scope"]:
+            raise ValueError("$.goal: in_scope and out_of_scope overlap")
+        extras = {k: v for k, v in doc["extensions"].items() if k != "review"}
+        view = dict(doc, extensions=extras, gates=gates, trusted_domains=[d.lower() for d in domains])
+        score, findings = check_json(view, strict, review=True)
+        result.update(score=score, findings=findings)
+        if score >= result["threshold"] and not any(f[2] in ("FAIL", "HARD-FAIL") for f in findings):
+            result["verdict"] = "PASS"
+    except (OSError, ValueError, RecursionError) as exc:
+        result["error"] = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+    return result
 
 
 def validate_path(path, threshold, strict=False):
@@ -317,7 +660,16 @@ def main(argv=None):
     ap.add_argument("--self-test", action="store_true", help="临时目录注入自测，不污染工作区")
     ap.add_argument("--rain-1", action="store_true", help="仅验证 rain-1 结构和依赖，不评分、不执行")
     ap.add_argument("--prd-1", action="store_true", help="PRD schema 1.0 JSON, structure only")
+    ap.add_argument("--review-1", action="store_true", help="Score a v1 review contract without executing it")
     args = ap.parse_args(argv)
+    if args.review_1:
+        if ("--review-1" not in (sys.argv[1:] if argv is None else argv)
+                or len(args.paths) != 1 or args.rain_1 or args.prd_1 or args.self_test
+                or args.threshold is not None or args.quiet):
+            ap.error("--review-1 expects one JSON artifact and a fixed threshold of 80")
+        row = review_v1(args.paths[0], args.compliance_strict)
+        print(json.dumps(row, ensure_ascii=False))
+        return int(row["verdict"] != "PASS")
     if args.prd_1:
         if "--prd-1" not in (sys.argv[1:] if argv is None else argv):
             ap.error("spell --prd-1 in full to select structure-only validation")
