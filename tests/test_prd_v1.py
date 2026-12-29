@@ -18,6 +18,30 @@ def cli(tool, path, *options):
 
 
 class PrdV1Tests(unittest.TestCase):
+    def test_skill_entry_commands(self):
+        guide = (ROOT / "SKILL.md").read_text(encoding="utf8")
+        self.assertNotIn("python prd_validate.py", guide)
+        self.assertNotIn("`prd_validate.py ", guide)
+        cases = [
+            ("templates/market-sample-memory-tools.json --threshold 80", 0, None),
+            ("templates/sample-visual-backbone.json --prd-1", 0, "structure"),
+            ("templates/sample-visual-backbone.json --review-1 --compliance-strict", 1, "verdict"),
+            ("templates/rain-1-small.json --rain-1", 0, None),
+        ]
+        for args, expected, field in cases:
+            with self.subTest(args=args):
+                # Execute only these fixed fixtures, never arbitrary documentation.
+                self.assertIn(f"`python scripts/prd_validate.py {args}`", guide)
+                result = subprocess.run(
+                    [sys.executable, "-B", "scripts/prd_validate.py", *args.split()],
+                    cwd=ROOT, capture_output=True, encoding="utf8", timeout=15,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                if field:
+                    row = json.loads(result.stdout)
+                    self.assertIs(row["executed"], False)
+                    self.assertEqual(row[field], "FAIL" if expected else "PASS")
+
     def test_review_contract(self):
         source = ROOT / "templates" / SAMPLES[1]
         spec = json.loads(source.read_text("utf8"))
