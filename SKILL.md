@@ -310,7 +310,11 @@ graph 派生脚本每次启动后运行，随内容增长而非重置。**纯文
 **原则（源自 vibeguard"错误信息=修复指令"）**：机检拦截不单纯报错，必须给出修复指令让 agent 自我纠正。
 
 - **截断机检**：`scripts/truncation_lint.py`（R13 兜底，零依赖）
-- **程序化 PRD 校验门禁**：`scripts/prd_validate.py`（v0.3.2 新增，零依赖）——四维检查（目标可量化性/边界清晰度/测试缝隙/技术合规性）+ 0-100 评分 + 修复指令；评分 ≥80 才流转下游（对齐 Google 方案一阶段三，平台无关版）。用法：`python prd_validate.py prd-[name].json [--threshold 80]`。**技术合规性默认 WARN 扣分**（日常检索友好，白名单含开发基础设施 + 搜索引擎）；熟练后加 `--compliance-strict` 升级为 HARD-FAIL 硬门禁（白名单外第三方服务引用不靠分数蒙混）。
+- **程序化 PRD 校验门禁**：`scripts/prd_validate.py`（v0.3.2 新增，零依赖）——四维检查（目标可量化性/边界清晰度/测试缝隙/技术合规性）+ 0-100 评分 + 修复指令；评分 ≥80 才流转下游（对齐 Google 方案一阶段三，平台无关版）。在技能根目录运行，按下列示例选择接口，实际输入替换为目标文件路径。**技术合规性默认 WARN 扣分**（日常检索友好，白名单含开发基础设施 + 搜索引擎）；熟练后加 `--compliance-strict` 升级为 HARD-FAIL 硬门禁（白名单外第三方服务引用不靠分数蒙混）。
+  - 默认评分示例 `python scripts/prd_validate.py templates/market-sample-memory-tools.json --threshold 80`。
+  - schema 1.0 结构检查示例 `python scripts/prd_validate.py templates/sample-visual-backbone.json --prd-1`。结构通过不代表质量通过。
+  - 明确选用 schema 1.0 评审时，运行 `python scripts/prd_validate.py templates/sample-visual-backbone.json --review-1 --compliance-strict`。此草稿预期评审失败，须按诊断整改，禁止改用结构检查放行。
+  - 已选用 rain-1 时，运行 `python scripts/prd_validate.py templates/rain-1-small.json --rain-1`。不与评分或严格合规参数混用。以上命令不执行文档中的业务动作。
 - **守卫三层（可选，治理敏感任务挂载）**：
   - 规则层：§0 Hard Rules + 治理规范硬规则（session 开始注入）
   - 钩子层：暂停线停机快照、全绿≠完成（Stop 提醒）、假进展防呆（持续读取不行动则强制给出下一步）
@@ -332,6 +336,6 @@ graph 派生脚本每次启动后运行，随内容增长而非重置。**纯文
 - [ ] goal 全部可量化（Hard Rule 1）
 - [ ] 输出双形态（md + json）
 - [ ] 面向 Agent 三模块按需追加（data_objects / pipeline_constraints / error_personality，凡涉状态机/多模块依赖/AI 异常）
-- [ ] 程序化校验门禁通过（`prd_validate.py prd.json --threshold 80`；技术合规性默认 WARN，治理敏感任务加 `--compliance-strict`）
+- [ ] 程序化校验门禁通过（`python scripts/prd_validate.py prd.json --threshold 80`；技术合规性默认 WARN，治理敏感任务加 `--compliance-strict`）
 - [ ] 台账落盘（ledger.md + ledger.json）
 - [ ] 无截断标记（可跑 `scripts/truncation_lint.py` 自检）
