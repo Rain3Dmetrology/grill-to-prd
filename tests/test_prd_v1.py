@@ -178,6 +178,45 @@ class PrdV1Tests(unittest.TestCase):
             self.assertEqual(broken.returncode, 1)
             self.assertIn("line 1 column", json.loads(broken.stdout)["error"])
 
+    def test_ready_handoff(self):
+        doc = json.loads((ROOT / "templates" / SAMPLES[0]).read_text("utf8"))
+        question = dict(id="Q-test", question="Select mode", owner="user",
+                        status="answered", blocking=True)
+        decision = dict(id="D-test", question="Select mode", decision_owner="user",
+                        status="accepted", user_confirmed=True, chosen_option="A",
+                        options=["A", "B"], rationale="Fits the test fixture")
+        edge = {"from": "Q-test", "to": "D-test", "type": "locked_by"}
+        doc.update(status="ready_for_plan", user_confirmation={"consensus_confirmed": True},
+                   open_questions=[question], decisions=[decision], relations=[edge])
+        conflict = dict(edge, type="contradicts")
+        free = dict(decision)
+        del free["options"]
+        cases = [
+            ("valid", {}, True),
+            ("free", dict(decisions=[free]), True),
+            ("draft", dict(status="draft", relations=[]), True),
+            ("missing", dict(relations=[]), False),
+            ("external", dict(open_questions=[dict(question, owner="external")]), False),
+            ("outside", dict(decisions=[dict(decision, chosen_option="C")]), False),
+            ("duplicate", dict(decisions=[decision, dict(decision, id="D-other", chosen_option="B")]), False),
+            ("conflict", dict(relations=[edge, conflict]), False),
+            ("owner", dict(decisions=[dict(decision, decision_owner="agent")]), False),
+            ("unconfirmed", dict(decisions=[dict(decision, user_confirmed=False)]), False),
+            ("empty", dict(decisions=[dict(decision, rationale=" ")]), False),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "handoff.json"
+            for label, changes, valid in cases:
+                path.write_text(json.dumps(dict(doc, **changes)), encoding="utf8")
+                for tool in TOOLS:
+                    with self.subTest(label=label, tool=tool):
+                        p = cli(tool, path, "--prd-1")
+                        self.assertEqual(p.returncode, 0 if valid else 1, p.stderr)
+                        if valid:
+                            self.assertIs(json.loads(p.stdout)["executed"], False)
+                        else:
+                            self.assertIn("$.open_questions[0]", p.stdout + p.stderr)
+
     def test_views(self):
         for sample in SAMPLES:
             path = ROOT / "templates" / sample

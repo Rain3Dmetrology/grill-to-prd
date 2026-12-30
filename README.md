@@ -181,6 +181,11 @@ python -m unittest discover -s tests -v
 显式写全 `--prd-1`，每次传入一个 UTF-8 JSON 文件。两条命令共用仓库锁定的
 `templates/prd-schema.json`，校验标识唯一性、追踪引用、关系端点与
 `depends_on` 环。声明 `ready_for_plan` 时阻断问题须已回答，且 `user_confirmation.consensus_confirmed` 必须为 true。
+每个阻断问题还须通过唯一的 `locked_by` 指向同题唯一的 `accepted` 决定。负责人必须一致，
+`user_confirmed` 为 true，选择和理由非空。提供非空选项列表时，选择须在列表中。
+问题或决定涉及 `contradicts` 时先解决冲突。1.0 无法表达 external 决定负责人，
+有此类阻断问题时保留草案，不能代签。已有就绪文档若只标 answered，须补齐上述依据。
+这些检查只核对文档内部一致性，不核实外部证据，也不授予执行权限。
 人工验收属于 closure，已接受的 ADR 至少列出两个不同的非空备选。
 `flat` 保留原验收项，平面视图另提供按 ID 查找原始条目的 `entities`，`graph` 仅返回显式关系。`entity_paths` 记录实体在原稿中的路径，便于区分功能与非功能需求。
 状态迁移只能引用同一数据对象内声明的状态，状态名不得为空或重复。扩展对象不参与标识解析。
