@@ -52,6 +52,43 @@ def validate(value, rule, path, entities, entity_paths):
             raise ValueError(path + ": invalid string")
 
 
+def check_handoff(doc):
+    """Validate declared blockers only. A PRD cannot grant execution authority."""
+    locks = {}
+    conflicts = set()
+    for edge in doc.get("relations", []):
+        if edge["type"] == "locked_by":
+            locks.setdefault(edge["from"], []).append(edge["to"])
+        elif edge["type"] == "contradicts":
+            conflicts.update((edge["from"], edge["to"]))
+
+    accepted = {}
+    for item in doc.get("decisions", []):
+        if item["status"] == "accepted":
+            accepted.setdefault(item["question"].strip(), []).append(item)
+
+    for i, q in enumerate(doc["open_questions"]):
+        if not q["blocking"]:
+            continue
+        path = f"$.open_questions[{i}]"
+        matches = accepted.get(q["question"].strip(), [])
+        if len(matches) != 1 or locks.get(q["id"]) != [matches[0]["id"]]:
+            raise ValueError(path + ": expected one matching accepted decision via locked_by")
+        item = matches[0]
+        if q["id"] in conflicts or item["id"] in conflicts:
+            raise ValueError(path + ": explicit contradiction")
+        if q["owner"] == "external":
+            raise ValueError(path + ": external decision ownership unsupported in schema 1.0")
+        if item["decision_owner"] != q["owner"] or item.get("user_confirmed") is not True:
+            raise ValueError(path + ": matching owner and user confirmation required")
+        chosen = item.get("chosen_option", "").strip()
+        options = {value.strip() for value in item.get("options", [])}
+        if not chosen or (options and chosen not in options):
+            raise ValueError(path + ": missing or invalid chosen option")
+        if not item.get("rationale", "").strip():
+            raise ValueError(path + ": missing rationale")
+
+
 def project(doc, mode=None):
     schema = SCHEMA.read_bytes()
     if hashlib.sha256(schema).hexdigest() != SHA256:
@@ -97,6 +134,8 @@ def project(doc, mode=None):
     if doc["status"] == "ready_for_plan" and any(
             q["blocking"] and q["status"] != "answered" for q in doc["open_questions"]):
         raise ValueError("$.open_questions: unresolved blocker")
+    if doc["status"] == "ready_for_plan":
+        check_handoff(doc)
     canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False)
     result = dict(structure="PASS", schema_version="1.0", executed=False, quality="not_scored",
                 status=doc["status"], open_questions=doc["open_questions"],
